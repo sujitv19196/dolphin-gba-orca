@@ -15,6 +15,8 @@ mod stream;
 mod windows_api;
 #[cfg(target_os = "macos")]
 mod macos_api;
+#[cfg(target_os = "macos")]
+mod macos_capture;
 #[cfg(target_os = "linux")]
 mod x11_api;
 #[cfg(target_os = "linux")]

@@ -1,9 +1,8 @@
 //! macOS window enumeration via `CGWindowListCopyWindowInfo`.
 //!
-//! The `hwnd` handed to the rest of the app is the `CGWindowID`. Capture is
-//! done with FFmpeg's `avfoundation` screen grabber cropped to the window's
-//! bounds (see `stream::capture_input_args`), so these helpers only need to
-//! enumerate windows and report their geometry.
+//! The `hwnd` handed to the rest of the app is the `CGWindowID`. Capture
+//! itself is per-window via ScreenCaptureKit (see `macos_capture`), so these
+//! helpers only need to enumerate windows and report their size.
 //!
 //! Note: since macOS 10.15, window titles (`kCGWindowName`) are only
 //! returned when the app has Screen Recording permission. Without it every
@@ -14,7 +13,6 @@ use core_foundation::base::{CFType, TCFType};
 use core_foundation::dictionary::CFDictionary;
 use core_foundation::number::CFNumber;
 use core_foundation::string::CFString;
-use core_graphics::display::CGDisplay;
 use core_graphics::window::{
     copy_window_info, kCGNullWindowID, kCGWindowBounds, kCGWindowLayer,
     kCGWindowListOptionIncludingWindow, kCGWindowListOptionOnScreenOnly, kCGWindowName,
@@ -128,19 +126,12 @@ pub fn is_window_minimized(hwnd: isize) -> bool {
 /// GBA windows visible while streaming.
 pub fn restore_window_silent(_hwnd: isize) {}
 
-/// Crop rectangle (in captured-screen *pixels*) for a window on the main
-/// display: `(x, y, width, height)`, all even so yuv420p encoders accept it.
-pub fn window_crop_pixels(hwnd: isize) -> Option<(u32, u32, u32, u32)> {
+/// Window size in points (title bar included), for sizing the
+/// ScreenCaptureKit capture in `macos_capture`.
+pub fn window_size_points(hwnd: isize) -> Option<(f64, f64)> {
     let d = find_window(hwnd)?;
-    let (x, y, w, h) = get_bounds(&d)?;
-    let main = CGDisplay::main();
-    let points_wide = main.bounds().size.width;
-    // Pixel width of the current mode (2x on Retina); CGDisplayPixelsWide
-    // reports points for HiDPI modes, so use the display mode instead.
-    let pixels_wide = main.display_mode().map(|m| m.pixel_width()).unwrap_or(0) as f64;
-    let scale = if points_wide > 0.0 && pixels_wide > 0.0 { pixels_wide / points_wide } else { 1.0 };
-    let even = |v: f64| ((v * scale).max(0.0) as u32) & !1;
-    Some((even(x), even(y), even(w).max(2), even(h).max(2)))
+    let (_, _, w, h) = get_bounds(&d)?;
+    Some((w, h))
 }
 
 // ---- Privacy permissions (TCC) ----

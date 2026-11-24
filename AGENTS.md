@@ -32,6 +32,9 @@ Build outputs: frontend → `./build/`, Rust binary → `./src-tauri/target/rele
 | Windows | `windows_api.rs` (Win32 `EnumWindows`) | `gdigrab` | `-i title=` |
 | Linux X11 | `x11_api.rs` (`x11rb`) | `x11grab` | `-window_id 0x… -i $DISPLAY` |
 | Linux Wayland | `wayland_api.rs` (xdg-desktop-portal) | PipeWire raw frames → FFmpeg `stdin` | `-f rawvideo -i pipe:0` |
+| macOS (Apple Silicon) | `macos_api.rs` (`CGWindowListCopyWindowInfo`) | ScreenCaptureKit per-window BGRA frames (`macos_capture.rs`) → FFmpeg `stdin`, title bar cropped | `-f rawvideo -pix_fmt bgra -i pipe:0` |
+
+macOS needs Screen Recording permission for both window titles and capture; minimized windows aren't rendered, so their stream repeats the last frame.
 
 Wayland cannot enumerate window titles; the portal returns sources in FIFO order. The UI instructs users to select GBA1, GBA2, GBA3, GBA4 in order.
 

@@ -372,25 +372,26 @@ fn capture_input_args(hwnd: isize, _title: &str) -> Vec<String> {
     ]
 }
 
-/// macOS: `avfoundation` can only grab whole screens, so capture the main
-/// display and crop to the window's current bounds. The crop is fixed at
-/// stream start; moving the window afterwards requires restarting the stream.
+/// macOS: FFmpeg reads raw BGRA frames from stdin, written by a
+/// ScreenCaptureKit window capture (`macos_capture`). The optional crop
+/// removes the window's title bar so only the GBA screen is streamed.
 #[cfg(target_os = "macos")]
-fn capture_input_args(hwnd: isize, _title: &str) -> Vec<String> {
+fn macos_capture_args(geometry: &crate::macos_capture::Geometry) -> Vec<String> {
     let mut args: Vec<String> = vec![
-        "-f".into(), "avfoundation".into(),
-        "-framerate".into(), "30".into(),
-        "-capture_cursor".into(), "0".into(),
-        "-i".into(), "Capture screen 0:none".into(),
+        "-f".into(), "rawvideo".into(),
+        "-pix_fmt".into(), "bgra".into(),
+        "-s".into(), format!("{}x{}", geometry.width, geometry.height),
+        "-r".into(), crate::macos_capture::FPS.to_string(),
+        "-i".into(), "pipe:0".into(),
     ];
-    if let Some((x, y, w, h)) = crate::macos_api::window_crop_pixels(hwnd) {
+    if let Some(crop) = geometry.crop_filter() {
         args.push("-vf".into());
-        args.push(format!("crop={}:{}:{}:{}", w, h, x, y));
+        args.push(crop);
     }
     args
 }
 
-/// macOS: the crop from `capture_input_args` and the mode's own `-vf` both
+/// macOS: the crop from `macos_capture_args` and the mode's own `-vf` both
 /// end up in the arg list, but FFmpeg only honours the last `-vf`. Fold the
 /// capture's filter into the mode's chain so the crop runs first.
 #[cfg(target_os = "macos")]
@@ -559,6 +560,14 @@ fn register_session(
 /// `keepalive_hwnd = Some(hwnd)` to enable the X11/Win32 minimize/close
 /// watchdog; pass `None` on Wayland (FFmpeg EOF triggers cleanup via the
 /// existing event watcher below).
+/// Writes one raw frame to FFmpeg's stdin; `false` once FFmpeg is gone.
+type FrameWriter = Box<dyn FnMut(&[u8]) -> bool + Send>;
+
+/// Starts a frame source that feeds FFmpeg's stdin via the given writer and
+/// returns the function that stops it (run on session shutdown).
+type FramePump =
+    Box<dyn FnOnce(FrameWriter) -> AppResult<Box<dyn FnOnce() + Send>> + Send>;
+
 async fn launch_stream(
     app: &tauri::AppHandle,
     state: &SharedState,
@@ -567,6 +576,7 @@ async fn launch_stream(
     stream_mode: StreamMode,
     capture_args: Vec<String>,
     keepalive_hwnd: Option<isize>,
+    frame_pump: Option<FramePump>,
 ) -> AppResult<StreamInfo> {
     if state.sessions.lock().unwrap().contains_key(&slot) {
         return Err(AppError::SlotInUse(slot));
@@ -588,6 +598,31 @@ async fn launch_stream(
         .map_err(|e| AppError::Ffmpeg(format!("spawn fallito: {}", e)))?;
     let child = Arc::new(std::sync::Mutex::new(Some(child)));
 
+    // Start the frame source (if any) before registering the session, so a
+    // failure can't leave a session whose FFmpeg waits on stdin forever.
+    let on_shutdown = match frame_pump {
+        Some(start) => {
+            let child_for_writer = Arc::clone(&child);
+            let writer: FrameWriter = Box::new(move |buf: &[u8]| {
+                child_for_writer
+                    .lock()
+                    .unwrap()
+                    .as_mut()
+                    .is_some_and(|c| c.write(buf).is_ok())
+            });
+            match start(writer) {
+                Ok(stop) => Some(stop),
+                Err(e) => {
+                    if let Some(c) = child.lock().unwrap().take() {
+                        let _ = c.kill();
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        None => None,
+    };
+
     let info = register_session(
         state,
         slot,
@@ -597,7 +632,7 @@ async fn launch_stream(
         frame_tx,
         listener,
         keepalive_hwnd,
-        None,
+        on_shutdown,
     );
 
     // Spawn the FFmpeg event watcher. The session is already inserted so a
@@ -641,8 +676,27 @@ pub async fn start_stream(
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
 
-    let capture = capture_input_args(hwnd, &window_title);
-    launch_stream(&app, state.inner(), slot, window_title, stream_mode, capture, Some(hwnd)).await
+    #[cfg(not(target_os = "macos"))]
+    let (capture, frame_pump) = (capture_input_args(hwnd, &window_title), None);
+
+    #[cfg(target_os = "macos")]
+    let (capture, frame_pump) = {
+        let (w, h) = crate::macos_api::window_size_points(hwnd)
+            .ok_or_else(|| AppError::Msg(format!("window {hwnd} not found")))?;
+        let geometry = crate::macos_capture::Geometry::for_window(w, h)
+            .ok_or_else(|| AppError::Msg(format!("window {hwnd} has no size")))?;
+        let window_id = hwnd as u32;
+        let pump: FramePump = Box::new(move |writer| {
+            let mut capture = crate::macos_capture::start(window_id, geometry, writer)
+                .map_err(AppError::Msg)?;
+            Ok(Box::new(move || capture.stop()) as Box<dyn FnOnce() + Send>)
+        });
+        (macos_capture_args(&geometry), Some(pump))
+    };
+
+    launch_stream(
+        &app, state.inner(), slot, window_title, stream_mode, capture, Some(hwnd), frame_pump,
+    ).await
 }
 
 /// Resolve the FFmpeg binary path from the current executable's directory.
