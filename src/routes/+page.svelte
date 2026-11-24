@@ -44,6 +44,14 @@
       waylandSelectOrder: "Seleziona nell'ordine:",
       qr: "Codici QR",
       showQr: "Mostra QR",
+      dolphinKeys: "Tasti Dolphin",
+      keysTitle: "Configurazione tasti Dolphin",
+      keysIntro: "Un file con i tasti che GBA Orca invia per ogni slot, per configurare le porte GBA di Dolphin in un colpo solo.",
+      keysStep1: "Chiudi Dolphin.",
+      keysStep2: "Scarica GBA.ini e salvalo qui (sostituisce i tasti GBA attuali):",
+      keysDownload: "Scarica GBA.ini",
+      keysStep3: "Apri Dolphin → Controller: imposta le porte 1–4 su \"GBA (Integrated)\" e attiva \"Background Input\".",
+      homeScreenHint: "Su iPhone: apri il link in Safari → Condividi → Aggiungi a schermata Home.",
       hideQr: "Nascondi QR",
       scanQr: "Scansiona il codice QR per connetterti", 
     },
@@ -86,6 +94,14 @@
       waylandSelectOrder: "Select in order:",
       qr: "QR Codes",
       showQr: "Show QR",
+      dolphinKeys: "Dolphin keys",
+      keysTitle: "Dolphin key setup",
+      keysIntro: "A file with the keys GBA Orca sends for each slot, so all of Dolphin's GBA ports are set up in one step.",
+      keysStep1: "Quit Dolphin.",
+      keysStep2: "Download GBA.ini and save it here (replaces your current GBA bindings):",
+      keysDownload: "Download GBA.ini",
+      keysStep3: "Open Dolphin → Controllers: set ports 1–4 to \"GBA (Integrated)\" and turn on \"Background Input\".",
+      homeScreenHint: "On iPhone: open the link in Safari → Share → Add to Home Screen.",
       hideQr: "Hide QR",
       scanQr: "Scan the QR code to connect",
     },
@@ -128,6 +144,14 @@
       waylandSelectOrder: "Seleccionar en orden:",
       qr: "Codigo QR",
       showQr: "Mostrar QR",
+      dolphinKeys: "Teclas Dolphin",
+      keysTitle: "Configuración de teclas de Dolphin",
+      keysIntro: "Un archivo con las teclas que GBA Orca envía para cada slot, para configurar todos los puertos GBA de Dolphin de una vez.",
+      keysStep1: "Cierre Dolphin.",
+      keysStep2: "Descargue GBA.ini y guárdelo aquí (reemplaza sus teclas GBA actuales):",
+      keysDownload: "Descargar GBA.ini",
+      keysStep3: "Abra Dolphin → Mandos: ponga los puertos 1–4 en \"GBA (Integrated)\" y active \"Background Input\".",
+      homeScreenHint: "En iPhone: abra el enlace en Safari → Compartir → Añadir a pantalla de inicio.",
       hideQr: "Ocultar QR",
       scanQr: "Escanee el código QR para conectarse",
     }
@@ -188,6 +212,17 @@
 
   //Implements QR code for each stream, so the user can scan it with their phone and open the stream in a browser.
   let showQr = false;
+
+  // Dolphin key setup panel (Windows/macOS only: key injection elsewhere is a stub).
+  let showKeys = false;
+  let keymap = { supported: false, config_paths: [] };
+  async function downloadKeymap() {
+    try {
+      await invoke("download_dolphin_keymap");
+    } catch (e) {
+      error = String(e);
+    }
+  }
   let qrCodes = {};
 
   let settingsLoaded = false;
@@ -394,6 +429,12 @@
     }
 
     try {
+      keymap = await invoke("dolphin_keymap_info");
+    } catch (e) {
+      // leave unsupported
+    }
+
+    try {
       isWayland = await invoke("is_wayland");
     } catch (e) {
       isWayland = false;
@@ -452,7 +493,30 @@
     >
         {showQr ? t.hideQr : t.showQr}
     </button>
+    {#if keymap.supported}
+      <button on:click={() => (showKeys = !showKeys)}>{t.dolphinKeys}</button>
+    {/if}
   </div>
+
+{#if showKeys && keymap.supported}
+    <div class="qr-section keys-section">
+        <div class="qr-section-header">
+            <strong>{t.keysTitle}</strong>
+            <span>{t.keysIntro}</span>
+        </div>
+        <ol>
+            <li>{t.keysStep1}</li>
+            <li>
+                {t.keysStep2}
+                {#each keymap.config_paths as path}
+                    <code>{path}</code>
+                {/each}
+                <button class="keys-download" on:click={downloadKeymap}>{t.keysDownload}</button>
+            </li>
+            <li>{t.keysStep3}</li>
+        </ol>
+    </div>
+{/if}
 
 
 {#if showQr}
@@ -460,6 +524,7 @@
         <div class="qr-section-header">
             <strong>{t.qr}</strong>
             <span>{t.scanQr}</span>
+            <span>{t.homeScreenHint}</span>
         </div>
 
         <div class="qr-grid">
@@ -962,6 +1027,23 @@
     background: #f8f8f8;
     border-bottom: 1px solid #e0e0e0;
     padding: 12px 16px 16px;
+}
+
+.keys-section ol {
+    margin: 0;
+    padding-left: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.keys-section code {
+    display: block;
+    margin: 4px 0;
+}
+
+.keys-download {
+    margin-top: 4px;
 }
 
 .qr-section-header {

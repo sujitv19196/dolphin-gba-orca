@@ -9,6 +9,7 @@ mod http;
 mod input;
 mod mediamtx;
 mod network;
+mod dolphin_keymap;
 mod stream;
 
 #[cfg(windows)]
@@ -151,6 +152,41 @@ fn set_remote_controller(state: State<'_, SharedState>, controller: u8) {
     state.remote_controller.store(controller, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Whether a Dolphin keymap exists for this OS, and where Dolphin keeps its
+/// controller config, for the "Dolphin key setup" panel.
+#[derive(serde::Serialize)]
+struct DolphinKeymapInfo {
+    supported: bool,
+    config_paths: Vec<String>,
+}
+
+#[tauri::command]
+fn dolphin_keymap_info() -> DolphinKeymapInfo {
+    let config_paths = if cfg!(windows) {
+        vec![
+            r"%APPDATA%\Dolphin Emulator\Config\GBA.ini".into(),
+            r"Documents\Dolphin Emulator\Config\GBA.ini".into(),
+        ]
+    } else if cfg!(target_os = "macos") {
+        vec!["~/Library/Application Support/Dolphin/Config/GBA.ini".into()]
+    } else {
+        Vec::new()
+    };
+    DolphinKeymapInfo {
+        supported: dolphin_keymap::DolphinOs::host().is_some(),
+        config_paths,
+    }
+}
+
+/// Opens the keymap download (served by our HTTP server) in the default
+/// browser. A link inside the webview would navigate the app itself away.
+#[tauri::command]
+fn download_dolphin_keymap(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let url = format!("http://127.0.0.1:{}/dolphin/GBA.ini", network::HTTP_PORT);
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn get_remote_controller(state: State<'_, SharedState>) -> u8 {
     state.remote_controller.load(std::sync::atomic::Ordering::Relaxed)
@@ -202,6 +238,8 @@ pub fn run() {
             is_wayland,
             set_remote_controller,
             get_remote_controller,
+            dolphin_keymap_info,
+            download_dolphin_keymap,
             platform::list_windows,
             platform::list_gba_windows,
             stream::start_stream,

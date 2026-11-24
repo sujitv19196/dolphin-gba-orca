@@ -1,6 +1,6 @@
 use axum::{
     body::Body,
-    extract::{ws::{Message, WebSocket, WebSocketUpgrade}, Path, State as AxumState},
+    extract::{ws::{Message, WebSocket, WebSocketUpgrade}, Path, Query, State as AxumState},
     http::{header, StatusCode},
     response::{Html, IntoResponse, Response},
     routing::get,
@@ -10,6 +10,7 @@ use futures_util::StreamExt;
 use tokio::net::TcpListener;
 use tokio_stream::wrappers::WatchStream;
 
+use crate::dolphin_keymap::{self, DolphinOs};
 use crate::input::{GamepadInput, SlotKeyState};
 use crate::network::{HTTP_PORT, MEDIAMTX_WEBRTC_PORT};
 use crate::SharedState;
@@ -29,6 +30,19 @@ const VIRTUAL_CSS: &str = include_str!("templates/virtual.css");
 const VIRTUAL_HTML: &str = include_str!("templates/virtual.html");
 
 const VIRTUAL_JS: &str = include_str!("templates/virtual.js");
+
+/// Home-screen web app support (iOS "Add to Home Screen", Android install).
+/// Each slot gets its own manifest so the saved app reopens that slot.
+const PWA_HEAD: &str = r##"<meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black">
+    <meta name="apple-mobile-web-app-title" content="GBA {slot}">
+    <meta name="theme-color" content="#1e1e1e">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <link rel="manifest" href="/v/{slot}/manifest.webmanifest">"##;
+
+const APPLE_TOUCH_ICON: &[u8] = include_bytes!("../icons/ios/AppIcon-60x60@3x.png");
+const ICON_1024: &[u8] = include_bytes!("../icons/ios/AppIcon-512@2x.png");
 
 async fn stream_handler(
     Path(slot): Path<u8>,
@@ -85,6 +99,7 @@ async fn viewer_handler(
         ("", "", "")
     };
     let html = template
+        .replace("{pwa_head}", PWA_HEAD)
         .replace("{gp_css}", css)
         .replace("{gp_html}", html_frag)
         .replace("{gp_js}", js)
@@ -92,6 +107,61 @@ async fn viewer_handler(
         .replace("{webrtc_port}", &MEDIAMTX_WEBRTC_PORT.to_string())
         .replace("{height}", height);
     Html(html).into_response()
+}
+
+async fn manifest_handler(Path(slot): Path<u8>) -> Response {
+    if !(1..=4).contains(&slot) {
+        return (StatusCode::NOT_FOUND, "Invalid slot").into_response();
+    }
+    let manifest = serde_json::json!({
+        "name": format!("GBA Orca – GBA {slot}"),
+        "short_name": format!("GBA {slot}"),
+        "start_url": format!("/v/{slot}"),
+        "scope": format!("/v/{slot}"),
+        "display": "standalone",
+        "background_color": "#1e1e1e",
+        "theme_color": "#1e1e1e",
+        "icons": [
+            { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
+            { "src": "/icon-1024.png", "sizes": "1024x1024", "type": "image/png" }
+        ]
+    });
+    (
+        [(header::CONTENT_TYPE, "application/manifest+json")],
+        manifest.to_string(),
+    )
+        .into_response()
+}
+
+fn png(bytes: &'static [u8]) -> Response {
+    (
+        [(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "max-age=86400")],
+        bytes,
+    )
+        .into_response()
+}
+
+/// `GET /dolphin/GBA.ini?os=windows|macos` — Dolphin key bindings matching
+/// the keys GBA Orca injects. Defaults to the host's OS.
+async fn dolphin_keymap_handler(
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let os = match q.get("os") {
+        Some(s) => DolphinOs::parse(s),
+        None => DolphinOs::host(),
+    };
+    let Some(os) = os else {
+        return (StatusCode::NOT_FOUND, "No Dolphin keymap for this OS (use ?os=windows or ?os=macos)")
+            .into_response();
+    };
+    (
+        [
+            (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+            (header::CONTENT_DISPOSITION, "attachment; filename=\"GBA.ini\""),
+        ],
+        dolphin_keymap::gba_ini(os),
+    )
+        .into_response()
 }
 
 async fn ws_handler(Path(slot): Path<u8>, ws: WebSocketUpgrade) -> Response {
@@ -133,6 +203,10 @@ pub async fn run_http_server(state: SharedState) {
     let router = Router::new()
         .route("/stream/:slot", get(stream_handler))
         .route("/v/:slot", get(viewer_handler))
+        .route("/v/:slot/manifest.webmanifest", get(manifest_handler))
+        .route("/apple-touch-icon.png", get(|| async { png(APPLE_TOUCH_ICON) }))
+        .route("/icon-1024.png", get(|| async { png(ICON_1024) }))
+        .route("/dolphin/GBA.ini", get(dolphin_keymap_handler))
         .route("/ws/:slot", get(ws_handler))
         .with_state(state);
 
