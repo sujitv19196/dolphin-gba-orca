@@ -31,15 +31,41 @@ const VIRTUAL_HTML: &str = include_str!("templates/virtual.html");
 
 const VIRTUAL_JS: &str = include_str!("templates/virtual.js");
 
-/// Home-screen web app support (iOS "Add to Home Screen", Android install).
-/// Each slot gets its own manifest so the saved app reopens that slot.
+/// Shared viewer `<head>`: home-screen web app support (iOS "Add to Home
+/// Screen", Android install; each slot gets its own manifest so the saved app
+/// reopens that slot), plus no zoom / selection / highlight on the stream.
 const PWA_HEAD: &str = r##"<meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black">
     <meta name="apple-mobile-web-app-title" content="GBA {slot}">
     <meta name="theme-color" content="#1e1e1e">
     <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-    <link rel="manifest" href="/v/{slot}/manifest.webmanifest">"##;
+    <link rel="manifest" href="/v/{slot}/manifest.webmanifest">
+    <style>
+        /* No double-tap zoom, text selection, long-press callout or tap flash. */
+        html,body{touch-action:manipulation;-webkit-user-select:none;user-select:none;
+            -webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+        /* The stream is view-only: taps never reach it, so it can't be selected,
+           highlighted, dragged or open the iOS image/video menu. */
+        img,video,iframe{pointer-events:none;-webkit-user-select:none;user-select:none;
+            -webkit-touch-callout:none;-webkit-user-drag:none}
+    </style>
+    <script>
+        // iOS Safari ignores user-scalable=no: block pinch-zoom explicitly.
+        document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
+        document.addEventListener('gesturechange', function (e) { e.preventDefault(); });
+        // Fallback for double-tap zoom where touch-action isn't honoured.
+        // Buttons are exempt so fast repeated taps still register.
+        var lastTouchEnd = 0;
+        document.addEventListener('touchend', function (e) {
+            var now = Date.now();
+            if (now - lastTouchEnd < 350 && !(e.target.closest && e.target.closest('button'))) {
+                e.preventDefault();
+            }
+            lastTouchEnd = now;
+        }, { passive: false });
+        document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    </script>"##;
 
 const APPLE_TOUCH_ICON: &[u8] = include_bytes!("../icons/ios/AppIcon-60x60@3x.png");
 const ICON_1024: &[u8] = include_bytes!("../icons/ios/AppIcon-512@2x.png");
