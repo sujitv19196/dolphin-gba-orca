@@ -277,6 +277,17 @@ pub fn run() {
             #[cfg(target_os = "linux")]
             stream::start_wayland_stream,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // Quitting via ⌘Q / the app menu never fires CloseRequested, so
+            // without this FFmpeg and MediaMTX outlive the app. Windows has
+            // the Job Object as a backstop; macOS and Linux don't. Both
+            // shutdowns are idempotent, so running after CloseRequested is fine.
+            if let tauri::RunEvent::Exit = event {
+                let state = app.state::<SharedState>().inner().clone();
+                stream::shutdown_all(&state);
+                state.mediamtx.lock().unwrap().shutdown();
+            }
+        });
 }

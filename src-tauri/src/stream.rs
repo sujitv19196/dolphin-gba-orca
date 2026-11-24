@@ -422,7 +422,13 @@ fn build_ffmpeg_args_with_capture(
         "-fflags", "nobuffer",
         "-probesize", "32",
         "-analyzeduration", "0",
-        "-thread_queue_size", "512",
+        // FFmpeg 9.1 (the macOS sidecar) only accepts -thread_queue_size as
+        // an output option and refuses to start when it precedes an input.
+        // The Windows/Linux sidecars are older and still take it here.
+        #[cfg(not(target_os = "macos"))]
+        "-thread_queue_size",
+        #[cfg(not(target_os = "macos"))]
+        "512",
     ];
     let specific: &[&str] = match mode {
         StreamMode::Mjpeg => &[
