@@ -23,7 +23,19 @@ fn check_sidecars() {
     }
 }
 
+/// The `screencapturekit` crate's Swift bridge links `libswift_Concurrency`
+/// via `@rpath`. Its build script adds `/usr/lib/swift` as an rpath, but
+/// `rustc-link-arg` from a dependency never reaches the final binary, so
+/// without this the app aborts at launch ("Library not loaded:
+/// @rpath/libswift_Concurrency.dylib"). The library ships with macOS 12+.
+fn add_swift_rpath() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+    }
+}
+
 fn main() {
     check_sidecars();
+    add_swift_rpath();
     tauri_build::build()
 }
