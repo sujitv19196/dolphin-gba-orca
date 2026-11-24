@@ -4,6 +4,10 @@
 //! per-slot virtual-key table. Dolphin's main window must be in focus; the
 //! user binds each slot's GBA controls in Dolphin to the keys this slot uses.
 //!
+//! macOS: Quartz `CGEventPost` at the HID tap. Requires the app (or, under
+//! `tauri dev`, the terminal running it) to be granted Accessibility
+//! permission; without it macOS silently drops the events.
+//!
 //! Linux: stub — the WS endpoint accepts data but no keys are injected. A
 //! future X11 XTest / libei path can drop into `send_diff` without changing
 //! the protocol or call sites.
@@ -188,7 +192,81 @@ fn send_diff(slot: u8, prev: &[bool; GBA_KEYS], next: &[bool; GBA_KEYS]) {
     }
 }
 
-#[cfg(not(windows))]
+/// macOS virtual keycodes (`kVK_*`, physical ANSI positions) per (slot,
+/// gba-button). Same physical keys as the Windows table so the Dolphin
+/// bindings documented in the README carry over. Slot 1's Backspace is
+/// `kVK_Delete` (0x33) on macOS.
+#[cfg(target_os = "macos")]
+const SLOT_KC: [[u16; GBA_KEYS]; 5] = {
+    use core_graphics::event::KeyCode as K;
+    [
+        [0; GBA_KEYS],
+        // Slot 1: Arrows + Z X C V B Delete(Backspace)
+        [K::UP_ARROW, K::DOWN_ARROW, K::LEFT_ARROW, K::RIGHT_ARROW,
+         K::ANSI_Z, K::ANSI_X, K::ANSI_C, K::ANSI_V, K::ANSI_B, K::DELETE],
+        // Slot 2: WASD + E Q R T F G
+        [K::ANSI_W, K::ANSI_S, K::ANSI_A, K::ANSI_D,
+         K::ANSI_E, K::ANSI_Q, K::ANSI_R, K::ANSI_T, K::ANSI_F, K::ANSI_G],
+        // Slot 3: IJKL + P O U Y H N
+        [K::ANSI_I, K::ANSI_K, K::ANSI_J, K::ANSI_L,
+         K::ANSI_P, K::ANSI_O, K::ANSI_U, K::ANSI_Y, K::ANSI_H, K::ANSI_N],
+        // Slot 4: Keypad 8/5/4/6/1/2/3/0/9/.
+        [K::ANSI_KEYPAD_8, K::ANSI_KEYPAD_5, K::ANSI_KEYPAD_4, K::ANSI_KEYPAD_6,
+         K::ANSI_KEYPAD_1, K::ANSI_KEYPAD_2, K::ANSI_KEYPAD_3, K::ANSI_KEYPAD_0,
+         K::ANSI_KEYPAD_9, K::ANSI_KEYPAD_DECIMAL],
+    ]
+};
+
+#[cfg(target_os = "macos")]
+fn send_diff(slot: u8, prev: &[bool; GBA_KEYS], next: &[bool; GBA_KEYS]) {
+    use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation};
+    use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static WARNED: AtomicBool = AtomicBool::new(false);
+
+    if !(1..=4).contains(&slot) { return; }
+
+    // The prompt is shown when the user enables Controller over Stream (see
+    // `set_remote_controller`); here we only re-check, which is cheap, so a
+    // grant made mid-session starts working without a restart.
+    if !crate::macos_api::accessibility_granted(false) {
+        if !WARNED.swap(true, Ordering::Relaxed) {
+            tracing::warn!(
+                "[input slot {}] Accessibility permission not granted; key events will be dropped. \
+                 Enable GBA Orca (or your terminal, in dev) in System Settings → Privacy & Security → Accessibility.",
+                slot
+            );
+        }
+        return;
+    }
+    WARNED.store(false, Ordering::Relaxed);
+
+    // HIDSystemState so the posted keys update the global key state that
+    // Dolphin's Quartz keyboard backend polls (`CGEventSourceKeyState`).
+    let Ok(source) = CGEventSource::new(CGEventSourceStateID::HIDSystemState) else {
+        tracing::warn!("[input slot {}] CGEventSourceCreate failed", slot);
+        return;
+    };
+
+    let table = &SLOT_KC[slot as usize];
+    for i in 0..GBA_KEYS {
+        if prev[i] == next[i] { continue; }
+        match CGEvent::new_keyboard_event(source.clone(), table[i], next[i]) {
+            Ok(ev) => {
+                // Never inherit whatever modifiers the host user is holding.
+                ev.set_flags(CGEventFlags::CGEventFlagNull);
+                ev.post(CGEventTapLocation::HID);
+            }
+            Err(()) => tracing::warn!(
+                "[input slot {}] CGEventCreateKeyboardEvent failed for keycode 0x{:02X}",
+                slot, table[i]
+            ),
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn send_diff(_slot: u8, _prev: &[bool; GBA_KEYS], _next: &[bool; GBA_KEYS]) {
     // Linux: not yet implemented. Endpoint stays available so the mobile UI
     // doesn't have to branch on platform; key injection is just a no-op.

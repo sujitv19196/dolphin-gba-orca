@@ -70,7 +70,9 @@ GBA Orca converts the input received from the player’s device into local input
 3. Map each GBA button to a keyboard key by pressing the desired key on your controller (or the matching button on the virtual joypad).
 
 
-> **Note:** Controller over Stream currently requires **Windows**. The WebSocket endpoint is available on Linux but key injection is not yet implemented.
+> **Note:** Controller over Stream works on **Windows** and **macOS**. The WebSocket endpoint is available on Linux but key injection is not yet implemented.
+>
+> **macOS:** grant GBA Orca Accessibility access (System Settings → Privacy & Security → Accessibility) — macOS prompts on the first input. Without it, key events are silently dropped. When running `npm run tauri dev`, grant it to your terminal app instead.
 
 
 ## Build from source

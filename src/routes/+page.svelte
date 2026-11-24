@@ -46,6 +46,12 @@
       showQr: "Mostra QR",
       hideQr: "Nascondi QR",
       scanQr: "Scansiona il codice QR per connetterti", 
+      permScreenTitle: "Permesso Registrazione schermo mancante",
+      permScreenText: "senza di esso macOS nasconde i titoli delle finestre e le finestre GBA non possono essere rilevate. Attivalo per GBA Orca, poi riavvia l'app.",
+      permAccessTitle: "Permesso Accessibilità mancante",
+      permAccessText: "serve per inviare a Dolphin i tasti del controller remoto. Attivalo per GBA Orca.",
+      openSettings: "Apri Impostazioni",
+      relaunch: "Riavvia app",
     },
     en: {
       refresh: "Refresh",
@@ -88,6 +94,12 @@
       showQr: "Show QR",
       hideQr: "Hide QR",
       scanQr: "Scan the QR code to connect",
+      permScreenTitle: "Screen Recording permission missing",
+      permScreenText: "without it macOS hides window titles, so GBA windows can't be detected. Enable it for GBA Orca, then relaunch the app.",
+      permAccessTitle: "Accessibility permission missing",
+      permAccessText: "needed to send remote controller keys to Dolphin. Enable it for GBA Orca.",
+      openSettings: "Open Settings",
+      relaunch: "Relaunch app",
     },
     es:{
       refresh: "Actualizar",
@@ -130,6 +142,12 @@
       showQr: "Mostrar QR",
       hideQr: "Ocultar QR",
       scanQr: "Escanee el código QR para conectarse",
+      permScreenTitle: "Falta el permiso de Grabación de pantalla",
+      permScreenText: "sin él macOS oculta los títulos de las ventanas y no se pueden detectar las ventanas GBA. Actívelo para GBA Orca y reinicie la aplicación.",
+      permAccessTitle: "Falta el permiso de Accesibilidad",
+      permAccessText: "es necesario para enviar a Dolphin las teclas del mando remoto. Actívelo para GBA Orca.",
+      openSettings: "Abrir Ajustes",
+      relaunch: "Reiniciar app",
     }
   };
 
@@ -202,6 +220,20 @@
   // source to a slot.
   let isWayland = false;
   let waylandSources = [];
+
+  // macOS privacy permissions (always granted on other platforms).
+  let permissions = { screen_recording: true, accessibility: true };
+  async function refreshPermissions() {
+    try {
+      permissions = await invoke("permission_status");
+    } catch (e) {
+      // older backend / unsupported: assume granted
+    }
+  }
+  /** @param {"screen" | "accessibility"} kind */
+  function openPermissionSettings(kind) {
+    invoke("open_permission_settings", { kind });
+  }
   let waylandBusy = false;
 
   $: serverUrl = `http://${selectedIp || "..."}:${server.port}`;
@@ -275,6 +307,7 @@
         : await invoke("list_windows");
       windows = result;
       await refreshStreams();
+      await refreshPermissions();
     } catch (e) {
       if (!silent) error = String(e);
     } finally {
@@ -393,6 +426,8 @@
       // leave the persisted/default controller value as-is
     }
 
+    await refreshPermissions();
+
     try {
       isWayland = await invoke("is_wayland");
     } catch (e) {
@@ -428,6 +463,20 @@
       <span class="wayland-slot">GBA2</span><span class="wayland-text">, </span>
       <span class="wayland-slot">GBA3</span><span class="wayland-text">, </span>
       <span class="wayland-slot">GBA4</span>
+    </div>
+  {/if}
+
+  {#if !permissions.screen_recording}
+    <div class="perm-banner">
+      <span class="perm-title">{t.permScreenTitle}</span> — {t.permScreenText}
+      <button on:click={() => openPermissionSettings("screen")}>{t.openSettings}</button>
+      <button on:click={() => invoke("relaunch_app")}>{t.relaunch}</button>
+    </div>
+  {/if}
+  {#if !permissions.accessibility && controller !== 0}
+    <div class="perm-banner">
+      <span class="perm-title">{t.permAccessTitle}</span> — {t.permAccessText}
+      <button on:click={() => openPermissionSettings("accessibility")}>{t.openSettings}</button>
     </div>
   {/if}
 
@@ -886,6 +935,22 @@
     padding: 6px 10px;
     color: #555;
     font-style: italic;
+  }
+
+  .perm-banner {
+    background: #fde7e9;
+    border-bottom: 2px solid #c42b1c;
+    padding: 8px 12px;
+    font-size: 13px;
+  }
+
+  .perm-banner .perm-title {
+    color: #c42b1c;
+    font-weight: bold;
+  }
+
+  .perm-banner button {
+    margin-left: 8px;
   }
 
   .wayland-banner {

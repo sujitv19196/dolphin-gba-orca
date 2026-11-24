@@ -372,6 +372,40 @@ fn capture_input_args(hwnd: isize, _title: &str) -> Vec<String> {
     ]
 }
 
+/// macOS: `avfoundation` can only grab whole screens, so capture the main
+/// display and crop to the window's current bounds. The crop is fixed at
+/// stream start; moving the window afterwards requires restarting the stream.
+#[cfg(target_os = "macos")]
+fn capture_input_args(hwnd: isize, _title: &str) -> Vec<String> {
+    let mut args: Vec<String> = vec![
+        "-f".into(), "avfoundation".into(),
+        "-framerate".into(), "30".into(),
+        "-capture_cursor".into(), "0".into(),
+        "-i".into(), "Capture screen 0:none".into(),
+    ];
+    if let Some((x, y, w, h)) = crate::macos_api::window_crop_pixels(hwnd) {
+        args.push("-vf".into());
+        args.push(format!("crop={}:{}:{}:{}", w, h, x, y));
+    }
+    args
+}
+
+/// macOS: the crop from `capture_input_args` and the mode's own `-vf` both
+/// end up in the arg list, but FFmpeg only honours the last `-vf`. Fold the
+/// capture's filter into the mode's chain so the crop runs first.
+#[cfg(target_os = "macos")]
+fn merge_capture_filter(mut args: Vec<String>) -> Vec<String> {
+    let vf: Vec<usize> = args.iter().enumerate()
+        .filter(|(i, a)| *a == "-vf" && i + 1 < args.len())
+        .map(|(i, _)| i)
+        .collect();
+    if let [first, second, ..] = vf[..] {
+        args[second + 1] = format!("{},{}", args[first + 1], args[second + 1]);
+        args.drain(first..first + 2);
+    }
+    args
+}
+
 /// Build the full FFmpeg arg list for a given mode + caller-provided
 /// capture-input args. Used by both the platform-native path
 /// (gdigrab/x11grab via `capture_input_args`) and the Wayland portal
@@ -542,6 +576,8 @@ async fn launch_stream(
     let sidecar = app.shell().sidecar("ffmpeg")
         .map_err(|e| AppError::Ffmpeg(format!("sidecar non trovato: {}", e)))?;
     let args = build_ffmpeg_args_with_capture(&stream_mode, capture_args, &output_url);
+    #[cfg(target_os = "macos")]
+    let args = merge_capture_filter(args);
     let (mut rx, child) = sidecar.args(args).spawn()
         .map_err(|e| AppError::Ffmpeg(format!("spawn fallito: {}", e)))?;
     let child = Arc::new(std::sync::Mutex::new(Some(child)));

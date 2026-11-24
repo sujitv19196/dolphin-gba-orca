@@ -1,6 +1,8 @@
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
+use tauri::Manager;
 use tauri_plugin_shell::ShellExt;
 
 use crate::error::{AppError, AppResult};
@@ -40,10 +42,16 @@ pub async fn ensure(app: &tauri::AppHandle, state: &SharedState) -> AppResult<()
         .ok_or(AppError::MediaMtx("no parent dir for current_exe".into()))?
         .to_path_buf();
 
-    let candidates = [
-        exe_dir.join("../../mediamtx.yml"),
-        exe_dir.join("mediamtx.yml"),
-    ];
+    // Tauri's resource dir is the canonical location for bundled
+    // `resources` (Contents/Resources on macOS, next to the exe on Windows,
+    // /usr/lib/<app> on Linux). The exe-relative paths cover `tauri dev`
+    // (target/debug/../../mediamtx.yml = src-tauri/mediamtx.yml).
+    let mut candidates = Vec::new();
+    if let Ok(dir) = app.path().resource_dir() {
+        candidates.push(dir.join("mediamtx.yml"));
+    }
+    candidates.push(exe_dir.join("../../mediamtx.yml"));
+    candidates.push(exe_dir.join("mediamtx.yml"));
     let config_path = candidates
         .iter()
         .find(|p| p.exists())
@@ -62,15 +70,34 @@ pub async fn ensure(app: &tauri::AppHandle, state: &SharedState) -> AppResult<()
 
     tracing::info!("[mediamtx] avviato come sidecar");
 
+    // Filled by the event task if MediaMTX exits, so the startup wait below
+    // can report why (bad binary, port in use, bad config) instead of a
+    // generic timeout.
+    let exit_reason: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let exit_reason_for_event = exit_reason.clone();
+
     let state_for_event = state.clone();
     let event_task = tauri::async_runtime::spawn(async move {
+        let mut last_line = String::new();
         while let Some(event) = rx.recv().await {
             match event {
                 CommandEvent::Stderr(line) | CommandEvent::Stdout(line) => {
-                    tracing::info!("[mediamtx] {}", String::from_utf8_lossy(&line));
+                    let line = String::from_utf8_lossy(&line).trim_end().to_string();
+                    tracing::info!("[mediamtx] {}", line);
+                    if !line.is_empty() { last_line = line; }
+                }
+                CommandEvent::Error(err) => {
+                    tracing::warn!("[mediamtx] error: {}", err);
+                    last_line = err;
                 }
                 CommandEvent::Terminated(payload) => {
                     tracing::warn!("[mediamtx] terminato: code={:?}", payload.code);
+                    let code = payload.code.map_or("none".to_string(), |c| c.to_string());
+                    let mut reason = format!("exited with code {code}");
+                    if !last_line.is_empty() {
+                        reason.push_str(&format!(": {last_line}"));
+                    }
+                    *exit_reason_for_event.lock().unwrap() = Some(reason);
                     // Clear the child so future ensure() calls will respawn,
                     // and tear down all dependent WebRTC streams. We hold
                     // mediamtx then sessions — the only place both locks are
@@ -95,6 +122,9 @@ pub async fn ensure(app: &tauri::AppHandle, state: &SharedState) -> AppResult<()
     for _ in 0..20 {
         if tokio::net::TcpStream::connect(format!("127.0.0.1:{}", MEDIAMTX_RTMP_PORT)).await.is_ok() {
             return Ok(());
+        }
+        if let Some(reason) = exit_reason.lock().unwrap().take() {
+            return Err(AppError::MediaMtx(reason));
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }

@@ -1378,6 +1378,8 @@ dependencies = [
  "ashpd",
  "axum",
  "bytes",
+ "core-foundation",
+ "core-graphics",
  "futures-util",
  "libc",
  "local-ip-address",

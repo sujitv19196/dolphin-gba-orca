@@ -13,6 +13,8 @@ mod stream;
 
 #[cfg(windows)]
 mod windows_api;
+#[cfg(target_os = "macos")]
+mod macos_api;
 #[cfg(target_os = "linux")]
 mod x11_api;
 #[cfg(target_os = "linux")]
@@ -25,6 +27,8 @@ mod platform {
     pub use crate::windows_api::*;
     #[cfg(target_os = "linux")]
     pub use crate::x11_api::*;
+    #[cfg(target_os = "macos")]
+    pub use crate::macos_api::*;
 }
 
 use mediamtx::MediamtxState;
@@ -149,6 +153,53 @@ fn is_wayland() -> bool {
 #[tauri::command]
 fn set_remote_controller(state: State<'_, SharedState>, controller: u8) {
     state.remote_controller.store(controller, std::sync::atomic::Ordering::Relaxed);
+    // Key injection needs Accessibility on macOS: ask as soon as the user
+    // turns the feature on, like other apps do, rather than on first input.
+    #[cfg(target_os = "macos")]
+    if controller != RemoteController::None as u8 {
+        macos_api::accessibility_granted(true);
+    }
+}
+
+/// OS privacy permissions the app depends on. Always `true` off macOS so the
+/// frontend can render the same way on every platform.
+#[derive(serde::Serialize)]
+struct PermissionStatus {
+    screen_recording: bool,
+    accessibility: bool,
+}
+
+#[tauri::command]
+fn permission_status() -> PermissionStatus {
+    #[cfg(target_os = "macos")]
+    {
+        PermissionStatus {
+            screen_recording: macos_api::screen_capture_granted(),
+            accessibility: macos_api::accessibility_granted(false),
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        PermissionStatus { screen_recording: true, accessibility: true }
+    }
+}
+
+/// `kind`: "screen" | "accessibility". No-op off macOS.
+#[tauri::command]
+fn open_permission_settings(kind: String) {
+    #[cfg(target_os = "macos")]
+    macos_api::open_privacy_pane(&kind);
+    #[cfg(not(target_os = "macos"))]
+    let _ = kind;
+}
+
+/// Screen Recording grants only apply to a fresh process on macOS.
+#[tauri::command]
+fn relaunch_app(app: tauri::AppHandle) {
+    let state = app.state::<SharedState>().inner().clone();
+    stream::shutdown_all(&state);
+    state.mediamtx.lock().unwrap().shutdown();
+    app.restart();
 }
 
 #[tauri::command]
@@ -185,6 +236,12 @@ pub fn run() {
 
     builder
         .setup(|app| {
+            // Standard macOS first-run prompt; without Screen Recording no
+            // window titles are visible, so no GBA window can be detected.
+            #[cfg(target_os = "macos")]
+            if !macos_api::request_screen_capture() {
+                tracing::warn!("[permissions] Screen Recording not granted; GBA windows can't be detected until it is and the app is relaunched");
+            }
             let state = app.state::<SharedState>().inner().clone();
             tauri::async_runtime::spawn(async move {
                 http::run_http_server(state).await;
@@ -202,6 +259,9 @@ pub fn run() {
             is_wayland,
             set_remote_controller,
             get_remote_controller,
+            permission_status,
+            open_permission_settings,
+            relaunch_app,
             platform::list_windows,
             platform::list_gba_windows,
             stream::start_stream,
