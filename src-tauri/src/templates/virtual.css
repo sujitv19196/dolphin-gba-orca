@@ -227,3 +227,97 @@
   left: -10px;
   bottom: 8px;
 }
+/* ---- Portrait: video pinned to the top, controls fill the rest ----------
+ * The GBA screen is 3:2, so at full width it is 100vw * 2/3 tall. The pad
+ * gets everything below it: L/R right under the video, D-pad and A/B large
+ * and centred in the thumb area, Select/Start at the bottom, so the
+ * shoulders are far from the D-pad and can be found without looking. */
+@media (orientation: portrait) {
+  /* MJPEG viewer */
+  .wrap {
+    inset: 0 0 auto 0;
+    height: calc(100vw * 2 / 3);
+  }
+  .wrap img {
+    width: 100%;
+    height: 100%;
+  }
+  /* WebRTC viewer */
+  #player {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: calc(100vw * 2 / 3);
+  }
+  /* Rotating the video makes no sense with the pad underneath it. */
+  .rot-btn {
+    display: none;
+  }
+
+  #virtual-controller {
+    top: calc(100vw * 2 / 3 + 14px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+    left: 16px;
+    right: 16px;
+    height: auto;
+    justify-content: flex-start;
+  }
+
+  #virtual-controller .vc-shoulders {
+    margin-bottom: 0;
+  }
+
+  #virtual-controller .vc-l,
+  #virtual-controller .vc-r {
+    width: 30vw;
+    max-width: 140px;
+    height: 48px;
+    font-size: 18px;
+  }
+
+  /* Centred in the space between the shoulders and Select/Start. */
+  #virtual-controller .vc-main {
+    width: 100%;
+    margin: auto 0;
+  }
+
+  #virtual-controller .vc-dpad {
+    width: min(44vw, 190px);
+    height: min(44vw, 190px);
+  }
+
+  #virtual-controller .vc-face {
+    width: min(42vw, 170px);
+    height: min(42vw, 170px);
+  }
+  #virtual-controller .vc-face .vc-btn {
+    width: 44%;
+    height: 44%;
+    font-size: 22px;
+  }
+  #virtual-controller .vc-face .vc-hit {
+    width: 58%;
+    height: 58%;
+  }
+  #virtual-controller .vc-a { right: 0; top: 10%; }
+  #virtual-controller .vc-b { left: 0; bottom: 10%; }
+  #virtual-controller .vc-hit-a { right: -7%; top: 3%; }
+  #virtual-controller .vc-hit-b { left: -7%; bottom: 3%; }
+
+  /* Select/Start live in the shoulder row in the markup; pull them out to
+   * the bottom centre, away from L/R and the D-pad. */
+  #virtual-controller .vc-center {
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    transform: translateX(-50%);
+    gap: 16px;
+  }
+  #virtual-controller .vc-select,
+  #virtual-controller .vc-start {
+    width: 76px;
+    height: 32px;
+    font-size: 10px;
+  }
+}
